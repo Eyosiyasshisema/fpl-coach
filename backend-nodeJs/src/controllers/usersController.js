@@ -11,41 +11,53 @@ import dotenv from "dotenv";
 dotenv.config();
 
 export const registerUser = async (req, res) => {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    return res.status(400).json({ errors: errors.array() });
-  }
-  const { username, email, password } = req.body;
-  const saltRounds = 10;
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(400).json({ errors: errors.array() });
+  }
+  const { username, email, password } = req.body;
+  const saltRounds = 10;
 
-  try {
-    const checkResult = await query("SELECT email FROM auth WHERE email = $1", [email]);
-    if (checkResult.rows.length > 0) {
-      return res.status(409).json({ success: false, message: "Email already exists", error: "email_exists" });
-    } else {
-      bcrypt.hash(password, saltRounds, async (err, hashedPassword) => {
-        if (err) {
-          res.status(500).json({ success: false, message: "error hashing your password", error: "hashing error" });
-          console.error(err);
-        } else {
-          try {
-            const newUserResult = await query("INSERT INTO auth (username, email, password) VALUES ($1, $2, $3) RETURNING id", [username, email, hashedPassword]);
-            const newUserId = newUserResult.rows[0].id;
-            await query("INSERT INTO users (user_id) VALUES ($1)", [newUserId]);
-
-            return res.status(201).json({ success: true, message: "User created" });
-          } catch (error) {
-            res.status(500).json({ success: false, message: "general error", error: "general error" });
-            console.error(error);
-          }
-        }
-      });
-    }
-  } catch (error) {
-    return handleGeneralError(res, error);
-  }
+  try {
+    const checkResult = await query("SELECT email FROM auth WHERE email = $1", [email]);
+    if (checkResult.rows.length > 0) {
+      return res.status(409).json({ success: false, message: "Email already exists", error: "email_exists" });
+    } else {
+      bcrypt.hash(password, saltRounds, async (err, hashedPassword) => {
+        if (err) {
+          res.status(500).json({ success: false, message: "error hashing your password", error: "hashing error" });
+          console.error(err);
+        } else {
+          try {
+            const newUserResult = await query("INSERT INTO auth (username, email, password) VALUES ($1, $2, $3) RETURNING id, username, email", [username, email, hashedPassword]);
+            const user = newUserResult.rows[0]; 
+            const newUserId = user.id;
+            await query("INSERT INTO users (user_id) VALUES ($1)", [newUserId]);
+            const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET, { expiresIn: "1h" });
+            const refreshToken = uuidv4();
+            await query("UPDATE auth SET refresh_token = $1 WHERE id = $2", [refreshToken, user.id]);
+            
+            return res.status(201).json({
+                success: true,
+                message: "Registration successful",
+                token,
+                refreshToken,
+                userId: user.id,
+                username: user.username, 
+                email: user.email,     
+                managerId: null, 
+            });
+          } catch (error) {
+            res.status(500).json({ success: false, message: "general error", error: "general error" });
+            console.error(error);
+          }
+        }
+      });
+    }
+  } catch (error) {
+    return handleGeneralError(res, error);
+  }
 };
-
 export const loginUser = async (req, res) => {
     const { email, password } = req.body;
     try {
